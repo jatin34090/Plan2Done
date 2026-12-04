@@ -28,9 +28,6 @@ jobs:
             --file Dockerfile.web \
             --tag "plan2done-web:$GITHUB_SHA" .
 
-      - name: Fetch Nginx image for transfer
-        run: docker pull nginx:alpine
-
       - name: Transfer images and deploy over OpenSSH
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -64,10 +61,10 @@ jobs:
 
           scp -i ~/.ssh/deploy_key -P "$VPS_PORT" \
             -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            compose.vps.yml nginx.vps.conf \
+            compose.vps.yml \
             "$VPS_USER@$VPS_HOST:$VPS_APP_DIR/"
 
-          docker save "plan2done-api:$GITHUB_SHA" "plan2done-web:$GITHUB_SHA" nginx:alpine | \
+          docker save "plan2done-api:$GITHUB_SHA" "plan2done-web:$GITHUB_SHA" | \
             ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" \
               -o BatchMode=yes -o StrictHostKeyChecking=yes \
               "$VPS_USER@$VPS_HOST" docker load
