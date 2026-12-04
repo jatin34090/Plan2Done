@@ -1,0 +1,82 @@
+name: Deploy to VPS with Docker
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: plan2done-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source for image builds
+        uses: actions/checkout@v4
+
+      - name: Build API image
+        run: |
+          docker buildx build --platform linux/amd64 --load \
+            --file Dockerfile.api \
+            --tag "plan2done-api:$GITHUB_SHA" .
+
+      - name: Build web image
+        run: |
+          docker buildx build --platform linux/amd64 --load \
+            --file Dockerfile.web \
+            --tag "plan2done-web:$GITHUB_SHA" .
+
+      - name: Transfer images and deploy over OpenSSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?Set VPS_HOST in GitHub Actions secrets}"
+          : "${VPS_USER:?Set VPS_USER in GitHub Actions secrets}"
+          : "${VPS_SSH_KEY:?Set VPS_SSH_KEY in GitHub Actions secrets}"
+          : "${VPS_KNOWN_HOSTS:?Set VPS_KNOWN_HOSTS in GitHub Actions secrets}"
+          : "${VPS_APP_DIR:?Set VPS_APP_DIR in GitHub Actions secrets}"
+          VPS_PORT="${VPS_PORT:-22}"
+
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
+
+          APP_DIR_B64="$(printf '%s' "$VPS_APP_DIR" | base64 -w 0)"
+          ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" "bash -s -- '$APP_DIR_B64'" <<'REMOTE'
+          set -euo pipefail
+          APP_DIR="$(printf '%s' "$1" | base64 -d)"
+          mkdir -p "$APP_DIR"
+          REMOTE
+
+          scp -i ~/.ssh/deploy_key -P "$VPS_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            compose.vps.yml nginx.vps.conf \
+            "$VPS_USER@$VPS_HOST:$VPS_APP_DIR/"
+
+          docker save "plan2done-api:$GITHUB_SHA" "plan2done-web:$GITHUB_SHA" | \
+            ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" \
+              -o BatchMode=yes -o StrictHostKeyChecking=yes \
+              "$VPS_USER@$VPS_HOST" docker load
+
+          ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" "bash -s -- '$APP_DIR_B64' '$GITHUB_SHA'" <<'REMOTE'
+          set -euo pipefail
+          APP_DIR="$(printf '%s' "$1" | base64 -d)"
+          IMAGE_TAG="$2"
+          cd "$APP_DIR"
+          export IMAGE_PREFIX=plan2done IMAGE_TAG
+          docker compose -f compose.vps.yml up -d --remove-orphans --pull never
+          docker compose -f compose.vps.yml ps
+          REMOTE
