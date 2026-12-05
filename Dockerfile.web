@@ -3,7 +3,7 @@ FROM node:22-bookworm-slim
 WORKDIR /app
 COPY . .
 RUN npm ci
-ARG NEXT_PUBLIC_API_URL=/api
+ARG NEXT_PUBLIC_API_URL=https://plan2done.jatsolutions.in
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 RUN npm run build --workspace=@plan2done/web
 

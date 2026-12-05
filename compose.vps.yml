@@ -9,6 +9,8 @@ services:
       PORT: 4000
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the VPS .env file}
     ports:
+      - "127.0.0.1:4000:4000"
+    ports:
       - "127.0.0.1:${API_HOST_PORT:-4000}:4000"
 
   web:
